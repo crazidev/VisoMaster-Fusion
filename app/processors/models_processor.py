@@ -208,6 +208,16 @@ class ModelsProcessor(QtCore.QObject):
         super().__init__()
         self.main_window = main_window
         self.gpu_id = getattr(main_window, "gpu_id", 0)
+
+        # Detect what onnxruntime can actually use and fallback gracefully on macOS/CPU
+        available_eps = onnxruntime.get_available_providers()
+        if device == 'cuda' and 'CUDAExecutionProvider' not in available_eps:
+            print("[Models] WARNING: CUDA requested but onnxruntime has no CUDAExecutionProvider. Falling back to CPU.")
+            device = 'cpu'
+
+        if device == 'cuda' and not torch.cuda.is_available():
+            print("[Models] WARNING: CUDA requested but torch.cuda is unavailable. Falling back to CPU.")
+            device = 'cpu'
         self.K = K  # Assign the module-level K to an instance attribute
         self.provider_name = "TensorRT"
         # NOTE: internal_deep_copied_kv_map / internal_kv_map_source_filename were
@@ -262,11 +272,16 @@ class ModelsProcessor(QtCore.QObject):
         # A set to keep track of models that have been loaded but
         # have not had their engine built (lazy build).
         self.models_pending_build: set = set()
-        self.providers = [
-            ("TensorrtExecutionProvider", self.trt_ep_options),
-            ("CUDAExecutionProvider", {"device_id": self.gpu_id}),
-            ("CPUExecutionProvider"),
-        ]
+        if device == 'cuda':
+            self.providers = [
+                ("TensorrtExecutionProvider", self.trt_ep_options),
+                ("CUDAExecutionProvider", {"device_id": self.gpu_id}),
+                ("CPUExecutionProvider"),
+            ]
+        else:
+            self.providers = [
+                ("CPUExecutionProvider")
+            ]
         self.syncvec = torch.empty((1, 1), dtype=torch.float32, device=self.device)
         self.nThreads = 1
 
